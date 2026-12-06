@@ -75,12 +75,13 @@ terraform plan -out=day7.tfplan で実行計画を事前保存し、terraform sh
 ## 宿題
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
-- どこまで進んだか：基礎
+- どこまで進んだか：基礎 / 実装
 
 - やったこと：
 ・AWS IAM Identity Center（SSO）でログインして実行先アカウントを確認し、Terraform state 管理用 S3 バケットを作成した。
 ・フロントエンド（React / Vite）をビルドし、terraform.tfvars にアカウント ID と許可メールアドレスを設定したうえで terraform plan / apply を実行し、全 36 リソースをデプロイした。
 ・CloudFront の公開 URL に招待メールの仮パスワードでログインしてパスワード変更後、チャット画面から質問を送信して回答を取得し、未ログイン API の 401 応答確認・CloudWatch Logs 取得・月額コスト試算を行った。
+・`simplechat/lambda/index.py` の `maxTokens` を `512` から `80` へ 1 か所だけ変更し、`terraform plan` で `aws_lambda_function.chat` のインプレース更新のみであることを確認後に再デプロイした。同一の質問で応答とログ（`stopReason` と出力トークン数）を比較した後、`git restore` と再デプロイで元の設定へ戻した。
 
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
 ・動作：実行日時：2026-12-06T08:20:21Z（UTC）
@@ -116,9 +117,42 @@ terraform plan -out=day7.tfplan で実行計画を事前保存し、terraform sh
 <!-- 実装まで進んだら書きます。 -->
 
 - 変更したところと理由：
+  - 変更箇所：`simplechat/lambda/index.py` の `inferenceConfig` 内の `"maxTokens"` を `512` から `80` に変更（1 か所のみ）。
+  - 理由：インフラ構成（S3・CloudFront・Cognito・API Gateway・IAM）を変更せず、Lambda のアプリケーションコード 1 か所だけを修正した際に、`terraform plan` で破壊的変更（destroy / replace）が起きず `aws_lambda_function.chat` のインプレース更新（`update in-place`）のみで安全に反映できること、および出力トークン上限が実際のモデル応答と `stopReason` にどう影響するかを検証するため。
 - plan の差分（最後の行と、変わるリソース）：
-- 変更の前後の結果（同じ質問での違い）：
-- 戻し方と、戻した結果：
+  - 最後の行：`Plan: 0 to add, 1 to change, 0 to destroy.`
+  - 変わるリソース（`aws_lambda_function.chat` の `source_code_hash` のみ更新）：
+
+```text
+  # aws_lambda_function.chat will be updated in-place
+  ~ resource "aws_lambda_function" "chat" {
+        id                             = "simplechat-chat"
+      ~ last_modified                  = "2026-12-02T21:39:52.228+0000" -> (known after apply)
+      ~ source_code_hash               = "97za2F2JQ5p2DkQFhVZZKgsRebHPG5rElraaqnXIPoM=" -> "tRuGbYzZ00ImKQi5ZvnxORPSC//IFqLcTOTSGUJeeTU="
+        tags                           = {}
+        # (30 unchanged attributes hidden)
+
+        # (4 unchanged blocks hidden)
+    }
+
+変更の前後の結果（同じ質問での違い）：
+　　共通の質問：「クラウドにおけるIaC（Infrastructure as Code）のメリットを3つ教えてください。」
+　　　変更前（maxTokens: 512）：
+　　　　　出力内容：1. 自動化されたデプロイメント、2. 一貫性のある環境管理、3. バージョン管理とリバーサビリティの 3 点とまとめまで文章が完結して出力された。
+　　　　　ログ実測値：stopReason: "end_turn" / outputTokens: 330（Duration: 2753.25 ms）
+
+　　　変更後（maxTokens: 80）：
+　　　　　出力内容：「1. 自動化されたデプロイメント：IaCにより、インフラストラクチャの設定や構成をコードとして管理できるため」の途中で文章が打ち切られた。
+　　　　　ログ実測値：stopReason: "max_tokens" / outputTokens: 80（Duration: 2653.45 ms）
+　　　　　違いの考察：maxTokens を 80 に制限したことで出力トークン数が 330 → 80（約 4 分の 1）に抑えられ、終了理由も自然終了（end_turn）から上限到達（max_tokens）へ変化した。コスト上限の制御には有効だが、長文回答が途中で途切れるトレードオフがあることを確認できた。
+
+戻し方と、戻した結果：
+　　戻し方：git restore simplechat/lambda/index.py でコードを元の maxTokens: 512 に復元し、simplechat/terraform で terraform plan -out=day7.tfplan と terraform apply day7.tfplan を実行した。
+
+　　戻した結果：
+　　　復元時の plan 最後の行：Plan: 0 to add, 1 to change, 0 to destroy.（source_code_hash が元の "97za2F2JQ5p2DkQFhVZZKgsRebHPG5rElraaqnXIPoM=" に戻るインプレース更新）
+　　　復元時の apply 最後の行：Apply complete! Resources: 0 added, 1 changed, 0 destroyed.
+　　　復元確認後の再 plan：No changes. Your infrastructure matches the configuration.
 
 ### 発展1 の記録
 
