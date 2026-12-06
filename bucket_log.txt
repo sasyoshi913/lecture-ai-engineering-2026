@@ -1,0 +1,6 @@
+Target bucket: simplechat-tfstate-876889431284-us-east-1
+AWS アカウント : 876889431284
+state バケット : simplechat-tfstate-876889431284-us-east-1
+
+state に管理中のリソースはありません。
+Versions: 27 件を削除しました。
